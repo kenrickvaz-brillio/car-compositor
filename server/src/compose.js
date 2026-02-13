@@ -21,45 +21,72 @@ import { computeLayout } from './layout.js';
  * @param {string} opts.outputFormat   - "png" or "jpg"
  * @returns {Promise<Object>}          - { imageBase64, mimeType }
  */
-export async function composeImages({ carBuffer, bgBuffer, carScale, outputFormat }) {
-    // ── Step 1: Get background dimensions ──
+export async function composeImages({ carBuffer, bgBuffer, carScale, carPosition, fitToBackground, outputFormat }) {
+    // ── Step 1: Detect car format, convert to PNG if needed ──
+    const carMeta = await sharp(carBuffer).metadata();
+    let carPng;
+    if (carMeta.format === 'heif') {
+        // AVIF files are detected as 'heif' by sharp
+        console.log('[compose] Converting car AVIF → PNG...');
+        carPng = await sharp(carBuffer).ensureAlpha().png().toBuffer();
+    } else {
+        console.log(`[compose] Car is ${carMeta.format}, using directly`);
+        carPng = await sharp(carBuffer).ensureAlpha().png().toBuffer();
+    }
+
+    // ── Step 2: Get background dimensions ──
     const bgMeta = await sharp(bgBuffer).metadata();
     const bgWidth = bgMeta.width;
     const bgHeight = bgMeta.height;
-    console.log(`[compose] Background: ${bgWidth}x${bgHeight}`);
+    console.log(`[compose] Background: ${bgWidth}x${bgHeight} (format: ${bgMeta.format})`);
 
-    // ── Step 2: Get car dimensions ──
-    const carMeta = await sharp(carBuffer).metadata();
-    const carOrigW = carMeta.width;
-    const carOrigH = carMeta.height;
-    console.log(`[compose] Car: ${carOrigW}x${carOrigH} (channels: ${carMeta.channels}, format: ${carMeta.format})`);
+    // ── Step 3: Get car dimensions ──
+    const carPngMeta = await sharp(carPng).metadata();
+    const carOrigW = carPngMeta.width;
+    const carOrigH = carPngMeta.height;
+    console.log(`[compose] Car: ${carOrigW}x${carOrigH} (channels: ${carPngMeta.channels})`);
 
-    // ── Step 3: Compute layout (scale + center position) ──
-    const layout = computeLayout({
-        bgWidth,
-        bgHeight,
-        carWidth: carOrigW,
-        carHeight: carOrigH,
-        carScale,
-    });
+    let resizedCar, left, top;
 
-    console.log(`[compose] Layout: ${layout.scaledWidth}x${layout.scaledHeight} at (${layout.x}, ${layout.y})`);
+    if (fitToBackground) {
+        // ── Fit to Background: stretch car to exactly match background dimensions ──
+        console.log('[compose] Fit to background mode');
+        resizedCar = await sharp(carPng)
+            .resize(bgWidth, bgHeight, { fit: 'fill' })
+            .ensureAlpha()
+            .png()
+            .toBuffer();
+        left = 0;
+        top = 0;
+    } else {
+        // ── Scale mode: use carScale + layout ──
+        const layout = computeLayout({
+            bgWidth,
+            bgHeight,
+            carWidth: carOrigW,
+            carHeight: carOrigH,
+            carScale,
+            carPosition,
+        });
+        console.log(`[compose] Layout: ${layout.scaledWidth}x${layout.scaledHeight} at (${layout.x}, ${layout.y})`);
 
-    // ── Step 4: Resize car, preserving alpha ──
-    const resizedCar = await sharp(carBuffer)
-        .resize(layout.scaledWidth, layout.scaledHeight, { fit: 'fill' })
-        .ensureAlpha()
-        .png()
-        .toBuffer();
+        resizedCar = await sharp(carPng)
+            .resize(layout.scaledWidth, layout.scaledHeight, { fit: 'fill' })
+            .ensureAlpha()
+            .png()
+            .toBuffer();
+        left = layout.x;
+        top = layout.y;
+    }
 
-    // ── Step 5: Composite car onto background ──
+    // ── Composite car onto background ──
     let pipeline = sharp(bgBuffer)
         .resize(bgWidth, bgHeight)
         .composite([
             {
                 input: resizedCar,
-                left: layout.x,
-                top: layout.y,
+                left,
+                top,
                 blend: 'over',
             },
         ]);

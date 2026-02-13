@@ -5,7 +5,7 @@ const API_URL = 'http://localhost:3001';
 
 // ──────────────────────── Dropzone Component ──────────────────────────
 
-function Dropzone({ label, icon, file, onFile, onRemove, accept, id }) {
+function Dropzone({ label, icon, file, onFile, onRemove, accept, formatHint, id }) {
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef(null);
   const previewUrl = file ? URL.createObjectURL(file) : null;
@@ -94,7 +94,7 @@ function Dropzone({ label, icon, file, onFile, onRemove, accept, id }) {
             Drag & drop or click to browse
           </span>
           <span className="dropzone__hint" style={{ marginTop: 2 }}>
-            PNG, JPEG, WebP · Max 8 MB
+            {formatHint || 'Max 8 MB'}
           </span>
         </>
       )}
@@ -105,15 +105,21 @@ function Dropzone({ label, icon, file, onFile, onRemove, accept, id }) {
 // ──────────────────────── Main App ────────────────────────────────────
 
 function App() {
+  // Car source: 'upload' or 'url'
+  const [carSource, setCarSource] = useState('upload');
   const [carImage, setCarImage] = useState(null);
+  const [carImageUrl, setCarImageUrl] = useState('');
   const [bgImage, setBgImage] = useState(null);
   const [carScale, setCarScale] = useState(0.55);
+  const [carPosition, setCarPosition] = useState('center');
+  const [fitToBackground, setFitToBackground] = useState(false);
   const [outputFormat, setOutputFormat] = useState('png');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
 
-  const canGenerate = carImage && bgImage && !loading;
+  const hasCarImage = carSource === 'upload' ? !!carImage : carImageUrl.trim().length > 0;
+  const canGenerate = hasCarImage && bgImage && !loading;
 
   const handleGenerate = async () => {
     if (!canGenerate) return;
@@ -123,9 +129,18 @@ function App() {
 
     try {
       const formData = new FormData();
-      formData.append('carImage', carImage);
+
+      // Car image: file or URL
+      if (carSource === 'upload' && carImage) {
+        formData.append('carImage', carImage);
+      } else if (carSource === 'url' && carImageUrl.trim()) {
+        formData.append('carImageUrl', carImageUrl.trim());
+      }
+
       formData.append('backgroundImage', bgImage);
       formData.append('carScale', carScale.toString());
+      formData.append('carPosition', carPosition);
+      formData.append('fitToBackground', fitToBackground.toString());
       formData.append('outputFormat', outputFormat);
 
       const response = await fetch(`${API_URL}/api/compose`, {
@@ -163,25 +178,78 @@ function App() {
         <span className="header__icon">🚗</span>
         <h1 className="header__title">Car Compositor</h1>
         <p className="header__subtitle">
-          Upload a car photo and a background — the car is overlaid
+          Upload or paste a car image URL and a background — the car is overlaid
           perfectly on your scene.
         </p>
       </header>
 
       {/* ── Upload Areas ── */}
       <section className="upload-section">
-        <Dropzone
-          id="dropzone-car"
-          label="Car Image"
-          icon="🏎️"
-          file={carImage}
-          onFile={setCarImage}
-          onRemove={() => {
-            setCarImage(null);
-            setResult(null);
-          }}
-          accept="image/png,image/jpeg,image/webp"
-        />
+        <div className="car-input-panel">
+          {/* Tab switcher */}
+          <div className="car-input-tabs">
+            <button
+              className={`car-input-tab ${carSource === 'upload' ? 'car-input-tab--active' : ''}`}
+              onClick={() => setCarSource('upload')}
+            >
+              📁 Upload
+            </button>
+            <button
+              className={`car-input-tab ${carSource === 'url' ? 'car-input-tab--active' : ''}`}
+              onClick={() => setCarSource('url')}
+            >
+              🔗 URL
+            </button>
+          </div>
+
+          {carSource === 'upload' ? (
+            <Dropzone
+              id="dropzone-car"
+              label="Car Image"
+              icon="🏎️"
+              file={carImage}
+              onFile={setCarImage}
+              onRemove={() => {
+                setCarImage(null);
+                setResult(null);
+              }}
+              accept="image/png,image/jpeg,image/webp,image/avif,.avif"
+              formatHint="PNG, JPEG, WebP, AVIF · Max 8 MB"
+            />
+          ) : (
+            <div className="url-input-panel">
+              <span className="dropzone__icon">🔗</span>
+              <span className="dropzone__label">Car Image URL</span>
+              <input
+                id="car-url-input"
+                type="url"
+                className="url-input"
+                placeholder="https://example.com/car.png"
+                value={carImageUrl}
+                onChange={(e) => setCarImageUrl(e.target.value)}
+              />
+              {carImageUrl.trim() && (
+                <div className="url-preview">
+                  <img
+                    src={carImageUrl.trim()}
+                    alt="Car preview"
+                    onError={(e) => { e.target.style.display = 'none'; }}
+                    onLoad={(e) => { e.target.style.display = 'block'; }}
+                  />
+                  <button
+                    className="dropzone__remove"
+                    onClick={() => { setCarImageUrl(''); setResult(null); }}
+                    title="Clear URL"
+                    style={{ position: 'static', marginTop: 8 }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <Dropzone
           id="dropzone-bg"
           label="Background Image"
@@ -192,27 +260,65 @@ function App() {
             setBgImage(null);
             setResult(null);
           }}
-          accept="image/png,image/jpeg,image/webp"
+          accept="image/png,image/jpeg,image/webp,image/avif"
+          formatHint="PNG, JPEG, WebP, AVIF · Max 8 MB"
         />
       </section>
 
       {/* ── Controls ── */}
       <section className="controls">
         <div className="control-group">
-          <label htmlFor="car-scale">Car Scale</label>
-          <div className="slider-row">
+          <label htmlFor="fit-to-bg">Scale to Background</label>
+          <label className="toggle-row">
             <input
-              id="car-scale"
-              type="range"
-              min="0.1"
-              max="0.9"
-              step="0.05"
-              value={carScale}
-              onChange={(e) => setCarScale(parseFloat(e.target.value))}
+              id="fit-to-bg"
+              type="checkbox"
+              checked={fitToBackground}
+              onChange={(e) => setFitToBackground(e.target.checked)}
             />
-            <span className="slider-value">{Math.round(carScale * 100)}%</span>
-          </div>
+            <span className="toggle-label">{fitToBackground ? 'On' : 'Off'}</span>
+          </label>
         </div>
+
+        {!fitToBackground && (
+          <div className="control-group">
+            <label htmlFor="car-scale">Car Scale</label>
+            <div className="slider-row">
+              <input
+                id="car-scale"
+                type="range"
+                min="0.1"
+                max="1.0"
+                step="0.05"
+                value={carScale}
+                onChange={(e) => setCarScale(parseFloat(e.target.value))}
+              />
+              <span className="slider-value">{Math.round(carScale * 100)}%</span>
+            </div>
+          </div>
+        )}
+
+        {!fitToBackground && (
+          <div className="control-group">
+            <label>Position</label>
+            <div className="position-grid">
+              {[
+                ['top-left', '↖'], ['top-center', '↑'], ['top-right', '↗'],
+                ['center-left', '←'], ['center', '•'], ['center-right', '→'],
+                ['bottom-left', '↙'], ['bottom-center', '↓'], ['bottom-right', '↘'],
+              ].map(([pos, icon]) => (
+                <button
+                  key={pos}
+                  className={`position-btn ${carPosition === pos ? 'position-btn--active' : ''}`}
+                  onClick={() => setCarPosition(pos)}
+                  title={pos}
+                >
+                  {icon}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="control-group">
           <label htmlFor="output-format">Format</label>

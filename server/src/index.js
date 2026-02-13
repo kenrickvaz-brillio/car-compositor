@@ -1,6 +1,7 @@
 /**
  * Car Compositor Server
- * Express server that composites a transparent car PNG onto a background image.
+ * Express server that composites a car image onto a background image.
+ * Car image can be provided via file upload OR URL.
  */
 
 import 'dotenv/config';
@@ -18,18 +19,37 @@ app.use(cors());
 app.use(express.json());
 
 // Multer: store uploads in memory (no disk writes)
+// Both car and background accept any common image format
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 8 * 1024 * 1024 }, // 8 MB per file
     fileFilter: (_req, file, cb) => {
-        const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+        const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/avif'];
         if (allowed.includes(file.mimetype)) {
             cb(null, true);
         } else {
-            cb(new Error(`Unsupported file type: ${file.mimetype}. Allowed: PNG, JPEG, WebP`));
+            cb(new Error(`Unsupported file type: ${file.mimetype}. Allowed: PNG, JPEG, WebP, AVIF`));
         }
     },
 });
+
+// ───────────────────── Fetch image from URL ───────────────────────────
+
+async function fetchImageFromUrl(url) {
+    console.log(`[fetch] Downloading image from URL: ${url}`);
+    const response = await fetch(url);
+    if (!response.ok) {
+        throw new Error(`Failed to fetch image from URL (${response.status}): ${url}`);
+    }
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.startsWith('image/')) {
+        throw new Error(`URL did not return an image. Content-Type: ${contentType}`);
+    }
+    const arrayBuffer = await response.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    console.log(`[fetch] Downloaded ${buffer.length} bytes (${contentType})`);
+    return buffer;
+}
 
 // ───────────────────────────── Routes ─────────────────────────────────
 
@@ -41,10 +61,11 @@ app.get('/health', (_req, res) => {
 /**
  * POST /api/compose
  * Accepts multipart/form-data with:
- *   - carImage (PNG file with transparency)
- *   - backgroundImage (any image file)
+ *   - carImage (file upload) OR carImageUrl (URL string)
+ *   - backgroundImage (file upload, required)
  *   - outputFormat? ("png" | "jpg")
- *   - carScale? (0.1 – 0.9)
+ *   - carScale? (0.1 – 1.0)
+ *   - fitToBackground? ("true" | "false")
  */
 app.post(
     '/api/compose',
@@ -54,27 +75,46 @@ app.post(
     ]),
     async (req, res) => {
         try {
+            // ── Get car image (from file or URL) ──
             const carFile = req.files?.carImage?.[0];
-            const bgFile = req.files?.backgroundImage?.[0];
+            const carImageUrl = req.body.carImageUrl;
+            let carBuffer;
 
-            if (!carFile || !bgFile) {
+            if (carFile) {
+                carBuffer = carFile.buffer;
+                console.log(`[compose] Car from file upload (${carFile.size} B)`);
+            } else if (carImageUrl) {
+                carBuffer = await fetchImageFromUrl(carImageUrl);
+            } else {
                 return res.status(400).json({
-                    error: 'Both carImage and backgroundImage files are required.',
+                    error: 'Provide either a carImage file or a carImageUrl.',
+                });
+            }
+
+            // ── Get background image ──
+            const bgFile = req.files?.backgroundImage?.[0];
+            if (!bgFile) {
+                return res.status(400).json({
+                    error: 'backgroundImage file is required.',
                 });
             }
 
             const outputFormat = req.body.outputFormat === 'jpg' ? 'jpg' : 'png';
+            const fitToBackground = req.body.fitToBackground === 'true';
+            const carPosition = req.body.carPosition || 'center';
             let carScale = parseFloat(req.body.carScale);
-            if (isNaN(carScale) || carScale < 0.1 || carScale > 0.9) {
+            if (isNaN(carScale) || carScale < 0.1 || carScale > 1.0) {
                 carScale = 0.55;
             }
 
-            console.log(`[compose] Car (${carFile.size} B) + BG (${bgFile.size} B), scale=${carScale}, format=${outputFormat}`);
+            console.log(`[compose] BG (${bgFile.size} B), scale=${carScale}, pos=${carPosition}, fitToBg=${fitToBackground}, format=${outputFormat}`);
 
             const result = await composeImages({
-                carBuffer: carFile.buffer,
+                carBuffer,
                 bgBuffer: bgFile.buffer,
                 carScale,
+                carPosition,
+                fitToBackground,
                 outputFormat,
             });
 

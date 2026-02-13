@@ -2,51 +2,78 @@
  * layout.js
  *
  * Pure computation for car placement on the background.
- * Separated for easy unit testing.
+ * Supports 9 anchor positions and proportional scaling.
  */
 
 /**
- * Computes the scaled dimensions and centered position for placing
- * the car cutout onto the background image.
- *
- * Rules:
- * 1. Scale the car so its width = carScale * bgWidth (preserving aspect ratio).
- * 2. If the scaled car height exceeds 80% of bgHeight, reduce scale to fit.
- * 3. Center the car both horizontally and vertically on the background.
+ * Computes the scaled dimensions and positioned placement for the car
+ * on the background image.
  *
  * @param {Object} opts
- * @param {number} opts.bgWidth    - Background width in pixels
- * @param {number} opts.bgHeight   - Background height in pixels
- * @param {number} opts.carWidth   - Original car cutout width in pixels
- * @param {number} opts.carHeight  - Original car cutout height in pixels
- * @param {number} opts.carScale   - Desired car width as fraction of bg width (0.1–0.9)
- * @returns {{ scaledWidth: number, scaledHeight: number, x: number, y: number, effectiveScale: number }}
+ * @param {number} opts.bgWidth     - Background width in pixels
+ * @param {number} opts.bgHeight    - Background height in pixels
+ * @param {number} opts.carWidth    - Original car width in pixels
+ * @param {number} opts.carHeight   - Original car height in pixels
+ * @param {number} opts.carScale    - Desired car width as fraction of bg width (0.1–1.0)
+ * @param {string} opts.carPosition - Anchor position: 'top-left', 'top-center', 'top-right',
+ *                                    'center-left', 'center', 'center-right',
+ *                                    'bottom-left', 'bottom-center', 'bottom-right'
+ * @returns {{ scaledWidth: number, scaledHeight: number, x: number, y: number }}
  */
-export function computeLayout({ bgWidth, bgHeight, carWidth, carHeight, carScale }) {
+export function computeLayout({ bgWidth, bgHeight, carWidth, carHeight, carScale, carPosition = 'center' }) {
     const carAspect = carWidth / carHeight;
-    const maxHeightFraction = 0.8;
 
-    // Step 1: Initial scale based on width
+    // Scale based on width
     let scaledWidth = Math.round(bgWidth * carScale);
     let scaledHeight = Math.round(scaledWidth / carAspect);
 
-    // Step 2: Constrain by max height (80% of background)
-    const maxHeight = Math.round(bgHeight * maxHeightFraction);
-    if (scaledHeight > maxHeight) {
-        scaledHeight = maxHeight;
+    // Constrain to background dimensions if needed
+    if (scaledHeight > bgHeight) {
+        scaledHeight = bgHeight;
         scaledWidth = Math.round(scaledHeight * carAspect);
+    }
+    if (scaledWidth > bgWidth) {
+        scaledWidth = bgWidth;
+        scaledHeight = Math.round(scaledWidth / carAspect);
     }
 
     // Ensure at least 1px dimensions
     scaledWidth = Math.max(1, scaledWidth);
     scaledHeight = Math.max(1, scaledHeight);
 
-    // Step 3: Center placement
-    const x = Math.round((bgWidth - scaledWidth) / 2);
-    const y = Math.round((bgHeight - scaledHeight) / 2);
+    // Compute x, y based on position anchor
+    let x, y;
+    const parts = carPosition.split('-');
+    const vAlign = parts[0]; // top, center, bottom
+    const hAlign = parts.length > 1 ? parts[1] : parts[0]; // left, center, right
 
-    // Effective scale for debug info
-    const effectiveScale = scaledWidth / bgWidth;
+    // Horizontal alignment
+    switch (hAlign) {
+        case 'left':
+            x = 0;
+            break;
+        case 'right':
+            x = bgWidth - scaledWidth;
+            break;
+        default: // 'center'
+            x = Math.round((bgWidth - scaledWidth) / 2);
+    }
 
-    return { scaledWidth, scaledHeight, x, y, effectiveScale };
+    // Vertical alignment
+    switch (vAlign) {
+        case 'top':
+            y = 0;
+            break;
+        case 'bottom':
+            y = bgHeight - scaledHeight;
+            break;
+        default: // 'center'
+            y = Math.round((bgHeight - scaledHeight) / 2);
+    }
+
+    // Clamp to valid range
+    x = Math.max(0, x);
+    y = Math.max(0, y);
+
+    return { scaledWidth, scaledHeight, x, y };
 }
